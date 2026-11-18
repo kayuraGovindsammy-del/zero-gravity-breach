@@ -1,5 +1,6 @@
 
 import * as THREE from 'three';
+import { GravityExperimentDetails } from './GravityExperimentDetails';
 
 export class GravityLaboratory {
   public group = new THREE.Group();
@@ -7,53 +8,55 @@ export class GravityLaboratory {
   private time = 0;
   private warningLights: THREE.PointLight[] = [];
   private energyRings: THREE.Mesh[] = [];
-  private powerCell!: THREE.Mesh;
+  private shaderMaterials: THREE.ShaderMaterial[] = [];
   private energyLight!: THREE.PointLight;
+  private powerCell!: THREE.Mesh;
+  private experimentDetails!: GravityExperimentDetails;
 
   private metal = new THREE.MeshStandardMaterial({
     color: 0x34475c,
-    metalness: 0.82,
-    roughness: 0.4,
+    metalness: 0.55,
+    roughness: 0.68
   });
 
   private dark = new THREE.MeshStandardMaterial({
     color: 0x111d2d,
-    metalness: 0.7,
-    roughness: 0.55,
+    metalness: 0.45,
+    roughness: 0.78
   });
 
   private steel = new THREE.MeshStandardMaterial({
     color: 0x7894a9,
-    metalness: 0.9,
-    roughness: 0.32,
+    metalness: 0.65,
+    roughness: 0.55
   });
 
   private purple = new THREE.MeshStandardMaterial({
     color: 0x7648ce,
     emissive: 0x5224d6,
-    emissiveIntensity: 1.8,
-    metalness: 0.35,
-    roughness: 0.3,
+    emissiveIntensity: 1.15,
+    metalness: 0.3,
+    roughness: 0.5
   });
 
   private cyan = new THREE.MeshStandardMaterial({
     color: 0x32d9ff,
     emissive: 0x00aaff,
-    emissiveIntensity: 2,
-    metalness: 0.35,
-    roughness: 0.25,
+    emissiveIntensity: 1.3,
+    metalness: 0.25,
+    roughness: 0.45
   });
 
   private amber = new THREE.MeshStandardMaterial({
     color: 0xffa54c,
-    emissive: 0xff6518,
-    emissiveIntensity: 1.4,
+    emissive: 0x9b420f,
+    emissiveIntensity: 0.9
   });
 
   private red = new THREE.MeshStandardMaterial({
     color: 0xe94b53,
     emissive: 0xb91425,
-    emissiveIntensity: 1.6,
+    emissiveIntensity: 1.1
   });
 
   constructor() {
@@ -65,6 +68,8 @@ export class GravityLaboratory {
     this.buildCeilingEquipment();
     this.buildPowerCellStation();
     this.buildLighting();
+    this.experimentDetails = new GravityExperimentDetails();
+this.group.add(this.experimentDetails.group);
   }
 
   private box(
@@ -102,7 +107,10 @@ export class GravityLaboratory {
   ): THREE.Mesh {
     const mesh = new THREE.Mesh(
       new THREE.CylinderGeometry(
-        radius, radius, length, 16
+        radius,
+        radius,
+        length,
+        20
       ),
       material
     );
@@ -119,10 +127,282 @@ export class GravityLaboratory {
     return mesh;
   }
 
-  private buildArchitecture() {
-    // Decorative wall panels.
-    // Keep the western entrance at x = 18, z = 0 clear.
+  private createGravityShader(): THREE.ShaderMaterial {
+    const material = new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 }
+      },
 
+      vertexShader: `
+        varying vec3 vPosition;
+
+        void main() {
+          vPosition = position;
+
+          gl_Position =
+            projectionMatrix *
+            modelViewMatrix *
+            vec4(position, 1.0);
+        }
+      `,
+
+      fragmentShader: `
+        uniform float uTime;
+        varying vec3 vPosition;
+
+        float hash(vec3 p) {
+          p = fract(p * 0.3183099 + 0.1);
+          p *= 17.0;
+          return fract(p.x * p.y * p.z *
+            (p.x + p.y + p.z));
+        }
+
+        float noise(vec3 p) {
+          vec3 i = floor(p);
+          vec3 f = fract(p);
+          f = f * f * (3.0 - 2.0 * f);
+
+          return mix(
+            mix(
+              mix(hash(i), hash(i + vec3(1,0,0)), f.x),
+              mix(hash(i + vec3(0,1,0)),
+                  hash(i + vec3(1,1,0)), f.x),
+              f.y
+            ),
+            mix(
+              mix(hash(i + vec3(0,0,1)),
+                  hash(i + vec3(1,0,1)), f.x),
+              mix(hash(i + vec3(0,1,1)),
+                  hash(i + vec3(1,1,1)), f.x),
+              f.y
+            ),
+            f.z
+          );
+        }
+
+        void main() {
+          vec3 p = vPosition;
+
+          float t = uTime * 0.65;
+
+          float n1 = noise(
+            vec3(p.x * 3.0, p.y * 1.5 - t, p.z * 3.0)
+          );
+
+          float n2 = noise(
+            vec3(p.x * 7.0, p.y * 3.0 + t, p.z * 7.0)
+          );
+
+          float energy = n1 * 0.65 + n2 * 0.35;
+
+          float bands = sin(
+            p.y * 9.0 -
+            uTime * 4.0 +
+            energy * 6.0
+          );
+
+          float pulse =
+            0.7 + 0.3 * sin(uTime * 2.5);
+
+          vec3 deep = vec3(0.035, 0.015, 0.16);
+          vec3 violet = vec3(0.24, 0.06, 0.75);
+          vec3 electric = vec3(0.12, 0.55, 1.0);
+
+          vec3 color = mix(
+            deep,
+            violet,
+            smoothstep(0.2, 0.8, energy)
+          );
+
+          color = mix(
+            color,
+            electric,
+            smoothstep(0.4, 1.0, bands * energy)
+          );
+
+          color *= pulse;
+
+          float alpha =
+            0.48 +
+            0.3 * energy +
+            0.12 * bands;
+
+          gl_FragColor = vec4(
+            color,
+            clamp(alpha, 0.15, 0.85)
+          );
+        }
+      `,
+
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending
+    });
+
+    this.shaderMaterials.push(material);
+    return material;
+  }
+
+  private createDiagnosticShader(
+    warning = false
+  ): THREE.ShaderMaterial {
+    const material = new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uWarning: { value: warning ? 1.0 : 0.0 }
+      },
+
+      vertexShader: `
+        varying vec2 vUv;
+
+        void main() {
+          vUv = uv;
+
+          gl_Position =
+            projectionMatrix *
+            modelViewMatrix *
+            vec4(position, 1.0);
+        }
+      `,
+
+      fragmentShader: `
+        uniform float uTime;
+        uniform float uWarning;
+        varying vec2 vUv;
+
+        float line(float value, float target, float width) {
+          return 1.0 - smoothstep(
+            0.0,
+            width,
+            abs(value - target)
+          );
+        }
+
+        void main() {
+          vec2 uv = vUv;
+
+          vec3 background = vec3(
+            0.012, 0.025, 0.055
+          );
+
+          vec3 accent = mix(
+            vec3(0.03, 0.75, 0.95),
+            vec3(1.0, 0.18, 0.12),
+            uWarning
+          );
+
+          vec2 grid = abs(
+            fract(uv * vec2(12.0, 8.0)) - 0.5
+          );
+
+          float gridLines =
+            (1.0 - smoothstep(0.47, 0.5, grid.x)) *
+            0.045 +
+            (1.0 - smoothstep(0.47, 0.5, grid.y)) *
+            0.045;
+
+          float wave =
+            0.5 +
+            0.15 * sin(
+              uv.x * 22.0 - uTime * 2.5
+            ) +
+            0.055 * sin(
+              uv.x * 63.0 + uTime * 1.4
+            );
+
+          float waveform = line(
+            uv.y,
+            wave,
+            0.018
+          );
+
+          float bars = 0.0;
+
+          for (int i = 0; i < 7; i++) {
+            float x = 0.08 + float(i) * 0.12;
+
+            float height =
+              0.12 +
+              0.11 * (
+                0.5 +
+                0.5 * sin(
+                  uTime * 1.8 + float(i) * 1.5
+                )
+              );
+
+            float insideX =
+              step(x, uv.x) *
+              step(uv.x, x + 0.065);
+
+            float insideY =
+              step(0.08, uv.y) *
+              step(uv.y, 0.08 + height);
+
+            bars += insideX * insideY;
+          }
+
+          float scanline =
+            0.88 +
+            0.12 * sin(uv.y * 400.0);
+
+          float sweep =
+            exp(
+              -35.0 *
+              abs(
+                uv.y -
+                fract(uTime * 0.12)
+              )
+            );
+
+          vec3 color = background;
+          color += accent * gridLines;
+          color += accent * waveform * 0.75;
+          color += accent * bars * 0.45;
+          color += accent * sweep * 0.08;
+
+          color *= scanline;
+
+          gl_FragColor = vec4(color, 1.0);
+        }
+      `,
+
+      toneMapped: false
+    });
+
+    this.shaderMaterials.push(material);
+    return material;
+  }
+
+  private addScreen(
+    x: number,
+    y: number,
+    z: number,
+    w: number,
+    h: number,
+    warning = false
+  ): void {
+    this.box(
+      w + 0.16,
+      h + 0.16,
+      0.14,
+      x, y, z - 0.05,
+      this.metal
+    );
+
+    const screen = new THREE.Mesh(
+      new THREE.PlaneGeometry(w, h),
+      this.createDiagnosticShader(warning)
+    );
+
+    screen.position.set(x, y, z + 0.04);
+    screen.userData.solid = false;
+
+    this.group.add(screen);
+  }
+
+  private buildArchitecture(): void {
+    // Side-wall paneling.
     for (const z of [-7.7, 7.7]) {
       for (const x of [20, 23, 26, 29, 31]) {
         this.box(
@@ -139,7 +419,7 @@ export class GravityLaboratory {
       }
     }
 
-    // Eastern wall supports.
+    // Structural supports.
     for (const z of [-6, -3, 0, 3, 6]) {
       this.box(
         0.3, 8.4, 0.35,
@@ -148,7 +428,7 @@ export class GravityLaboratory {
       );
     }
 
-    // Western wall supports, away from doorway.
+    // Keep western entrance unobstructed.
     for (const z of [-6, -4, 4, 6]) {
       this.box(
         0.28, 8.2, 0.3,
@@ -166,7 +446,7 @@ export class GravityLaboratory {
       );
     }
 
-    // Walkway guidance lights from entrance.
+    // Entrance guidance strips.
     for (const z of [-1.65, 1.65]) {
       this.box(
         7.5, 0.025, 0.07,
@@ -175,7 +455,7 @@ export class GravityLaboratory {
       );
     }
 
-    // Hazard markings around the experiment zone.
+    // Experiment zone hazard markings.
     for (const x of [25.2, 29.5]) {
       for (const z of [-3.4, 3.4]) {
         const stripe = this.box(
@@ -188,8 +468,7 @@ export class GravityLaboratory {
       }
     }
 
-    // Upper wall rails, useful visual landmarks
-    // when the player changes gravity.
+    // Upper rails, useful when gravity changes.
     for (const z of [-7.5, 7.5]) {
       this.box(
         12, 0.14, 0.16,
@@ -197,15 +476,30 @@ export class GravityLaboratory {
         this.steel
       );
     }
+
+    // Additional floor details.
+    for (const x of [20, 23, 26, 29]) {
+      for (const z of [-5, 5]) {
+        this.box(
+          2.1, 0.025, 1.1,
+          x, 0.035, z,
+          this.dark
+        );
+
+        this.box(
+          1.9, 0.015, 0.035,
+          x, 0.055, z + 0.48,
+          this.steel
+        );
+      }
+    }
   }
 
-  private buildContainmentChamber() {
-    // Experimental containment apparatus.
-    // Positioned toward the eastern side of the lab.
+  private buildContainmentChamber(): void {
     const cx = 28;
     const cz = 0;
 
-    // Solid equipment base.
+    // Preserve solid base.
     this.box(
       3.5, 0.65, 3.5,
       cx, 0.325, cz,
@@ -219,7 +513,7 @@ export class GravityLaboratory {
       this.steel
     );
 
-    // Four structural supports.
+    // Structural supports.
     for (const dx of [-1.45, 1.45]) {
       for (const dz of [-1.45, 1.45]) {
         this.box(
@@ -227,19 +521,28 @@ export class GravityLaboratory {
           cx + dx, 3.5, cz + dz,
           this.metal
         );
+
+        // Small support indicator.
+        this.box(
+          0.24, 0.12, 0.24,
+          cx + dx, 4.9, cz + dz,
+          this.cyan
+        );
       }
     }
 
-    // Suspended containment rings.
+    // Animated containment rings.
     for (let i = 0; i < 4; i++) {
       const ring = new THREE.Mesh(
         new THREE.TorusGeometry(
           1.05 + i * 0.06,
           0.065,
-          10,
-          48
+          12,
+          64
         ),
-        i % 2 === 0 ? this.purple : this.cyan
+        i % 2 === 0
+          ? this.purple
+          : this.cyan
       );
 
       ring.position.set(
@@ -255,16 +558,49 @@ export class GravityLaboratory {
       this.energyRings.push(ring);
     }
 
-    // Inner energy column.
-    const energyCore = this.cylinder(
-      0.28, 3.8,
-      cx, 3.5, cz,
-      this.purple
+    // GLSL gravity-energy core.
+    const energyCore = new THREE.Mesh(
+      new THREE.CylinderGeometry(
+        0.38,
+        0.38,
+        3.8,
+        40,
+        24,
+        true
+      ),
+      this.createGravityShader()
     );
 
+    energyCore.position.set(cx, 3.5, cz);
     energyCore.name = 'GravityExperimentCore';
+    energyCore.userData.solid = false;
 
-    // Top containment assembly.
+    this.group.add(energyCore);
+
+    // Secondary transparent energy shell.
+    const shell = new THREE.Mesh(
+      new THREE.CylinderGeometry(
+        0.8,
+        0.8,
+        3.7,
+        40,
+        1,
+        true
+      ),
+      new THREE.MeshBasicMaterial({
+        color: 0x7042ff,
+        transparent: true,
+        opacity: 0.055,
+        depthWrite: false,
+        side: THREE.DoubleSide
+      })
+    );
+
+    shell.position.set(cx, 3.5, cz);
+    shell.userData.solid = false;
+    this.group.add(shell);
+
+    // Containment top.
     this.box(
       3.5, 0.45, 3.5,
       cx, 6.65, cz,
@@ -277,10 +613,20 @@ export class GravityLaboratory {
       this.steel
     );
 
-    // Energy source lighting.
+    // Containment ring anchor points.
+    for (const dx of [-1.1, 1.1]) {
+      for (const dz of [-1.1, 1.1]) {
+        this.cylinder(
+          0.16, 0.4,
+          cx + dx, 6.25, cz + dz,
+          this.purple
+        );
+      }
+    }
+
     this.energyLight = new THREE.PointLight(
       0x9955ff,
-      28,
+      25,
       9
     );
 
@@ -288,8 +634,8 @@ export class GravityLaboratory {
     this.group.add(this.energyLight);
   }
 
-  private buildConsoles() {
-    // Research workstations along the north wall.
+  private buildConsoles(): void {
+    // Research workstations.
     for (const x of [21, 24]) {
       this.box(
         2.2, 1.1, 1.1,
@@ -304,31 +650,12 @@ export class GravityLaboratory {
         this.steel
       );
 
-      // Monitor housing.
-      this.box(
-        1.5, 1.15, 0.16,
-        x, 2.05, -6.85,
-        this.metal
-      );
-
-      // Glowing display.
-      this.box(
-        1.3, 0.95, 0.035,
+      // Animated diagnostic monitor.
+      this.addScreen(
         x, 2.05, -6.75,
-        this.cyan
+        1.3, 0.95,
+        x === 24
       );
-
-      // Diagnostic display bars.
-      for (let i = 0; i < 4; i++) {
-        this.box(
-          0.15 + i * 0.17,
-          0.045, 0.04,
-          x - 0.4,
-          2.3 - i * 0.18,
-          -6.72,
-          i === 0 ? this.red : this.purple
-        );
-      }
 
       // Keyboard controls.
       for (let i = 0; i < 5; i++) {
@@ -337,12 +664,14 @@ export class GravityLaboratory {
           x - 0.65 + i * 0.3,
           1.23,
           -6.1,
-          i === 0 ? this.amber : this.cyan
+          i === 0
+            ? this.amber
+            : this.cyan
         );
       }
     }
 
-    // Tall research equipment cabinets.
+    // Equipment cabinets.
     for (const z of [-5.4, 5.4]) {
       this.box(
         1.0, 3.2, 1.3,
@@ -357,7 +686,9 @@ export class GravityLaboratory {
           30.25,
           0.7 + i * 0.5,
           z,
-          i === 0 ? this.red : this.cyan
+          i === 0
+            ? this.red
+            : this.cyan
         );
       }
     }
@@ -375,12 +706,14 @@ export class GravityLaboratory {
         31.32,
         5.65 - i * 0.35,
         4,
-        i === 0 ? this.red : this.cyan
+        i === 0
+          ? this.red
+          : this.cyan
       );
     }
   }
 
-  private buildCeilingEquipment() {
+  private buildCeilingEquipment(): void {
     // Ceiling beams.
     for (const z of [-6, -2, 2, 6]) {
       this.box(
@@ -419,7 +752,7 @@ export class GravityLaboratory {
       }
     }
 
-    // Suspended laboratory light fixtures.
+    // Suspended laboratory fixtures.
     for (const z of [-4, 4]) {
       this.box(
         2.4, 0.15, 0.7,
@@ -435,16 +768,13 @@ export class GravityLaboratory {
     }
   }
 
-  private buildPowerCellStation() {
-    // High-mounted power-cell station.
-    // Reaching it should encourage gravity manipulation.
-    // This is visual only until the puzzle system is added.
-
+  private buildPowerCellStation(): void {
+    // High-mounted gravity puzzle station.
+    // Preserve its original position and collision.
     const x = 21.5;
     const y = 7.25;
     const z = 4.8;
 
-    // Solid platform, accessible using wall/ceiling walking.
     this.box(
       2.8, 0.35, 2.5,
       x, y - 0.175, z,
@@ -452,14 +782,12 @@ export class GravityLaboratory {
       true
     );
 
-    // Platform edge lighting.
     this.box(
       2.5, 0.07, 0.12,
       x, y + 0.04, z + 1.1,
       this.cyan
     );
 
-    // Power-cell pedestal.
     this.box(
       1.2, 0.45, 1.2,
       x, y + 0.225, z,
@@ -473,18 +801,17 @@ export class GravityLaboratory {
       this.steel
     );
 
-    // Power cell.
     this.powerCell = this.cylinder(
       0.2, 0.7,
       x, y + 0.9, z,
       this.cyan
     );
 
+    // Preserve puzzle interaction metadata.
     this.powerCell.name = 'GravityLabPowerCell';
     this.powerCell.userData.interactable = true;
     this.powerCell.userData.itemType = 'powerCell';
 
-    // Metallic containment caps.
     for (const dy of [-0.28, 0.28]) {
       this.cylinder(
         0.25, 0.09,
@@ -493,7 +820,6 @@ export class GravityLaboratory {
       );
     }
 
-    // Station status light.
     const glow = new THREE.PointLight(
       0x00ccff,
       12,
@@ -503,7 +829,7 @@ export class GravityLaboratory {
     glow.position.set(x, y + 1.1, z);
     this.group.add(glow);
 
-    // Warning strips on the nearby wall.
+    // Warning indicators near platform.
     for (const offset of [-0.8, 0, 0.8]) {
       this.box(
         0.12, 0.55, 0.08,
@@ -513,28 +839,39 @@ export class GravityLaboratory {
     }
   }
 
-  private buildLighting() {
-    // Cool purple ambient illumination.
+  private buildLighting(): void {
+    // Purple laboratory illumination.
     const purpleLight = new THREE.PointLight(
       0x8662ff,
-      30,
+      26,
       11
     );
 
     purpleLight.position.set(24, 7, -2);
     this.group.add(purpleLight);
 
-    // Cyan work lighting near entrance.
+    // Entrance lighting.
     const entryLight = new THREE.PointLight(
       0x49d6ff,
-      18,
+      16,
       8
     );
 
     entryLight.position.set(20, 6, 0);
     this.group.add(entryLight);
 
-    // Red warning indicators.
+    // Soft neutral fill for metal details.
+    const fill = new THREE.PointLight(
+      0xb7c8e8,
+      22,
+      11,
+      2
+    );
+
+    fill.position.set(25, 5, 3);
+    this.group.add(fill);
+
+    // Emergency indicators.
     for (const z of [-6.5, 6.5]) {
       this.box(
         0.5, 0.16, 0.5,
@@ -554,10 +891,15 @@ export class GravityLaboratory {
     }
   }
 
-  update(delta: number) {
+  update(delta: number): void {
     this.time += delta;
 
-    // Animated containment rings.
+    // Animate all GLSL materials.
+    for (const material of this.shaderMaterials) {
+      material.uniforms.uTime.value = this.time;
+    }
+
+    // Rotate and gently float containment rings.
     for (let i = 0; i < this.energyRings.length; i++) {
       const ring = this.energyRings[i];
 
@@ -565,27 +907,31 @@ export class GravityLaboratory {
         delta * (i % 2 === 0 ? 0.45 : -0.55);
 
       ring.position.y =
-        1.6 + i * 1.05 +
+        1.6 +
+        i * 1.05 +
         Math.sin(this.time * 1.8 + i) * 0.08;
     }
 
-    // Energy core pulse.
+    // Core energy pulse.
     this.energyLight.intensity =
-      28 + Math.sin(this.time * 2.5) * 5;
+      25 + Math.sin(this.time * 2.5) * 5;
 
-    // Warning lights.
+    // Emergency light flicker.
     for (let i = 0; i < this.warningLights.length; i++) {
       this.warningLights[i].intensity =
-        5 + Math.max(
+        5 +
+        Math.max(
           0,
           Math.sin(this.time * 3 + i * 1.8)
         ) * 4;
     }
 
-    // Floating power cell.
+    // Preserve floating power cell.
     this.powerCell.rotation.y += delta * 0.8;
 
     this.powerCell.position.y =
       8.15 + Math.sin(this.time * 2) * 0.06;
+
+    this.experimentDetails.update(delta);
   }
 }

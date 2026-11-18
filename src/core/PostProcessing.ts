@@ -90,12 +90,11 @@ export class PostProcessing {
         window.innerWidth,
         window.innerHeight
       ),
-      0.25, // Bloom strength
-      0.35, // Bloom radius
-      1.15  // Brightness threshold
+      0.2, // Bloom strength
+      0.3, // Bloom radius
+      1.2  // Brightness threshold
     );
 
-    this.composer.addPass(this.bloom);
 
     // Cinematic finishing shader.
     this.finish = new ShaderPass(FinishShader);

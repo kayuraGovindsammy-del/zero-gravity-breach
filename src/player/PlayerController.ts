@@ -62,28 +62,29 @@ export class PlayerController {
     );
 
     
+
 this.flashlight = new THREE.SpotLight(
-  0xf2f7ff,       // Neutral white with a slight blue tint
-  105,            // Lower peak intensity
-  48,             // Longer range
-  Math.PI / 3.8,  // Wider beam
-  0.85,           // Softer edges
-  1.0             // More gradual falloff
+  0xffffff,
+  900,             // Stronger flashlight
+  35,              // Useful range
+  Math.PI / 5,     // Focused beam
+  0.65,            // Soft edge
+  2                // Realistic falloff
 );
+
+this.flashlight.position.set(0.12, -0.15, -0.1);
+this.flashlight.target.position.set(0, -0.1, -10);
 
 this.flashlight.castShadow = true;
 this.flashlight.shadow.mapSize.set(1024, 1024);
-this.flashlight.shadow.bias = -0.00015;
+this.flashlight.shadow.bias = -0.0002;
+this.flashlight.shadow.normalBias = 0.02;
 this.flashlight.shadow.camera.near = 0.1;
-this.flashlight.shadow.camera.far = 48;
+this.flashlight.shadow.camera.far = 35;
 
-this.flashlight.position.set(0.12, -0.15, -0.1);
-this.flashlight.target.position.set(0, -0.1, -12);
-
-
-    camera.add(this.flashlight);
-    camera.add(this.flashlight.target);
-    scene.add(camera);
+camera.add(this.flashlight);
+camera.add(this.flashlight.target);
+scene.add(camera);
 
 
     this.physics.setUpDirection(this.up);

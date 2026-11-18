@@ -1,5 +1,10 @@
 
 import * as THREE from 'three';
+import {
+  createControlScreenShader,
+  type ScreenMode
+} from '../../graphics/ControlScreenShader';
+import { RoomStoryDetails } from '../RoomStoryDetails';
 
 export class ControlRoom {
   public group = new THREE.Group();
@@ -8,6 +13,7 @@ export class ControlRoom {
   private screens: THREE.Mesh[] = [];
   private warningLights: THREE.PointLight[] = [];
   private powerTerminal!: THREE.Mesh;
+  private storyDetails: RoomStoryDetails;
 
   private metal = new THREE.MeshStandardMaterial({
     color: 0x354b5c,
@@ -50,7 +56,7 @@ export class ControlRoom {
     emissiveIntensity: 1.8,
   });
 
-  private screenMaterials: THREE.MeshStandardMaterial[] = [];
+  private screenMaterials: THREE.ShaderMaterial[] = [];
 
   constructor() {
     this.group.name = 'EngineeringControlRoom';
@@ -62,6 +68,10 @@ export class ControlRoom {
     this.buildEquipment();
     this.buildCeiling();
     this.buildLighting();
+
+    // Abandoned emergency-response details.
+this.storyDetails = new RoomStoryDetails('control');
+this.group.add(this.storyDetails.group);
   }
 
   private box(
@@ -140,13 +150,11 @@ export class ControlRoom {
 
     frame.rotation.y = rotationY;
 
-    const material = new THREE.MeshStandardMaterial({
-      color: warning ? 0x4a1218 : 0x063d58,
-      emissive: warning ? 0xff2020 : 0x00aaff,
-      emissiveIntensity: warning ? 1.1 : 1.4,
-      roughness: 0.3,
-      metalness: 0.2,
-    });
+    const mode: ScreenMode = warning
+  ? 2
+  : (this.screens.length % 2 === 0 ? 0 : 1);
+
+const material = createControlScreenShader(mode);
 
     const screen = this.box(
       width,
@@ -432,13 +440,7 @@ export class ControlRoom {
       this.metal
     );
 
-    const screenMaterial =
-      new THREE.MeshStandardMaterial({
-        color: 0x173e48,
-        emissive: 0x00b7ff,
-        emissiveIntensity: 1.4,
-        roughness: 0.25,
-      });
+    const screenMaterial = createControlScreenShader(1);
 
     this.powerTerminal = this.box(
       1.95,
@@ -652,25 +654,28 @@ export class ControlRoom {
     this.group.add(terminalLight);
   }
 
-  update(delta: number) {
-    this.time += delta;
+  update(delta: number): void {
+  this.time += delta;
 
-    // Subtle monitor activity.
-    for (let i = 0; i < this.screenMaterials.length; i++) {
-      const material = this.screenMaterials[i];
+  // Animate all diagnostic monitors.
+  for (let i = 0; i < this.screenMaterials.length; i++) {
+    const material = this.screenMaterials[i];
 
-      const pulse =
-        Math.sin(this.time * 1.5 + i * 0.7) * 0.15;
+    material.uniforms.uTime.value = this.time;
 
-      material.emissiveIntensity = 1.4 + pulse;
-    }
-
-    // Emergency warning lights.
-    for (let i = 0; i < this.warningLights.length; i++) {
-      const pulse =
-        Math.sin(this.time * 3 + i * 2) * 2;
-
-      this.warningLights[i].intensity = 8 + pulse;
-    }
+    // Very subtle variation between monitors.
+    material.uniforms.uBrightness.value =
+      0.85 +
+      Math.sin(this.time * 1.5 + i * 0.7) * 0.04;
   }
+
+  // Emergency warning lights.
+  for (let i = 0; i < this.warningLights.length; i++) {
+    const pulse =
+      Math.sin(this.time * 3 + i * 2) * 2;
+
+    this.warningLights[i].intensity = 8 + pulse;
+  }
+  this.storyDetails.update(delta);
+}
 }
