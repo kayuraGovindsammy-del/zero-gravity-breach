@@ -282,14 +282,24 @@ export class ShipAtmosphere {
   // ========================================
 
   private beginFailure(): void {
-    this.isFailing = true;
-    this.failureTime = 0;
+  this.isFailing = true;
+  this.failureTime = 0;
 
-    this.failureDuration =
-      0.6 + this.random() * 1.8;
+  this.failureDuration =
+    2.5 + Math.random() * 2.5;
 
-    this.playImpact();
-  }
+  const intensity =
+    0.035 + Math.random() * 0.035;
+
+  this.playImpact();
+
+  // Notify the game that the ship
+  // has experienced a major malfunction.
+  this.onMajorFailure?.(
+    intensity,
+    this.failureDuration
+  );
+}
 
   private updateLights(delta: number): void {
     if (this.isFailing) {
@@ -309,9 +319,9 @@ export class ShipAtmosphere {
     }
 
     const failureFlicker =
-      Math.sin(this.time * 43) > 0.1
-        ? 0.06
-        : 0.55;
+    Math.sin(this.time * 24) > -0.3
+    ? 0.0
+    : 0.35;
 
     for (let i = 0; i < this.lights.length; i++) {
       const entry = this.lights[i];
@@ -350,6 +360,26 @@ export class ShipAtmosphere {
               Math.sin(this.time * 2.5 + i)
             ) * 0.45;
     }
+
+    // ==========================================
+// GLOBAL POWER FAILURE
+// ==========================================
+
+const powerLevel = this.isFailing
+  ? failureFlicker * 0.25
+  : 1;
+
+for (const entry of this.ambientLights) {
+  const targetIntensity =
+    entry.originalIntensity * powerLevel;
+
+  entry.light.intensity = THREE.MathUtils.damp(
+    entry.light.intensity,
+    targetIntensity,
+    this.isFailing ? 18 : 3,
+    delta
+  );
+}
   }
 
   private updateAudio(): void {
@@ -399,4 +429,21 @@ export class ShipAtmosphere {
     this.droneGains = [];
     this.audioContext = undefined;
   }
+
+  public onMajorFailure?: (
+  intensity: number,
+  duration: number
+) => void;
+
+private ambientLights: {
+  light: THREE.Light;
+  originalIntensity: number;
+}[] = [];
+
+public registerAmbientLight(light: THREE.Light): void {
+  this.ambientLights.push({
+    light,
+    originalIntensity: light.intensity
+  });
+}
 }

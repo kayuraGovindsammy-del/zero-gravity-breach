@@ -298,6 +298,8 @@ export class Game {
 
   // New shipwide lighting and audio.
   private shipAtmosphere: ShipAtmosphere;
+  private hemisphereLight!: THREE.HemisphereLight;
+private fillLight!: THREE.DirectionalLight;
 
   private clock = new THREE.Clock();
   private accumulator = 0;
@@ -371,27 +373,24 @@ export class Game {
     // GLOBAL LIGHTING
     // ==========================================
 
-    const hemisphere = new THREE.HemisphereLight(
+    this.hemisphereLight = new THREE.HemisphereLight(
       0x789cc4,
       0x17202d,
       0.8
     );
 
-    this.scene.add(hemisphere);
+    this.scene.add(this.hemisphereLight);
 
-    const fillLight = new THREE.DirectionalLight(
-      0x90b8e0,
-      0.55
-    );
+    this.fillLight = new THREE.DirectionalLight(
+  0x90b8e0,
+  0.55
+);
 
-    fillLight.position.set(-4, 7, 3);
+this.fillLight.position.set(-4, 7, 3);
+this.fillLight.castShadow = false;
 
-    // Keep global shadows disabled.
-    // Local lights and emissive materials provide
-    // most of the atmosphere.
-    fillLight.castShadow = false;
+this.scene.add(this.fillLight);
 
-    this.scene.add(fillLight);
 
     // ==========================================
     // ENGINEERING DECK
@@ -464,6 +463,26 @@ export class Game {
     this.scene.add(
       this.shipAtmosphere.group
     );
+
+    this.shipAtmosphere.registerAmbientLight(
+  this.hemisphereLight
+);
+
+this.shipAtmosphere.registerAmbientLight(
+  this.fillLight
+);
+
+    // Synchronise electrical failures with
+// cinematic camera tremors.
+this.shipAtmosphere.onMajorFailure = (
+  intensity,
+  duration
+) => {
+  this.player.triggerCameraShake(
+    intensity,
+    duration
+  );
+};
 
     // ==========================================
     // AUDIO INITIALIZATION

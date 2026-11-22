@@ -1,8 +1,8 @@
 
 import * as THREE from 'three';
 import * as RAPIER from '@dimforge/rapier3d-compat';
-import { PhysicsWorld } from '../physics/PhysicsWorld';
 
+import { PhysicsWorld } from '../physics/PhysicsWorld';
 import { GravityHUD } from '../ui/GravityHUD';
 import { GravityTarget } from '../effects/GravityTarget';
 
@@ -14,17 +14,19 @@ export class PlayerController {
   private canvas: HTMLCanvasElement;
 
   private hud: GravityHUD;
-  private gravityTarget: GravityTarget; 
+  private gravityTarget: GravityTarget;
 
   private keys = new Set<string>();
 
   private up = new THREE.Vector3(0, 1, 0);
   private gravity = new THREE.Vector3(0, -1, 0);
+
   private verticalSpeed = 0;
   private grounded = false;
 
   private yaw = 0;
   private pitch = 0;
+
   private frame = new THREE.Quaternion();
   private targetCameraRotation = new THREE.Quaternion();
 
@@ -35,6 +37,29 @@ export class PlayerController {
 
   private body: RAPIER.RigidBody;
   private collider: RAPIER.Collider;
+
+  // ==========================================
+  // CINEMATIC CAMERA EFFECTS
+  // ==========================================
+
+  private cameraTime = 0;
+
+  private shakeIntensity = 0;
+  private shakeDuration = 0;
+  private shakeElapsed = 0;
+
+  private nextTremor = 12;
+
+  private landingIntensity = 0;
+  private gravityShiftPulse = 0;
+
+  private wasGrounded = false;
+  private previousVerticalSpeed = 0;
+
+  private readonly baseFov: number;
+
+  private readonly shakeOffset = new THREE.Vector3();
+  private readonly shakeRotation = new THREE.Quaternion();
 
   constructor(
     camera: THREE.PerspectiveCamera,
@@ -51,6 +76,12 @@ export class PlayerController {
     this.hud = hud;
     this.gravityTarget = gravityTarget;
 
+    this.baseFov = camera.fov;
+
+    // ==========================================
+    // PHYSICS BODY
+    // ==========================================
+
     this.body = physics.world.createRigidBody(
       RAPIER.RigidBodyDesc.kinematicPositionBased()
         .setTranslation(0, 1.15, 5)
@@ -61,99 +92,165 @@ export class PlayerController {
       this.body
     );
 
-    
+    // ==========================================
+    // FLASHLIGHT
+    // ==========================================
 
-this.flashlight = new THREE.SpotLight(
-  0xffffff,
-  900,             // Stronger flashlight
-  35,              // Useful range
-  Math.PI / 5,     // Focused beam
-  0.65,            // Soft edge
-  2                // Realistic falloff
-);
+    this.flashlight = new THREE.SpotLight(
+      0xffffff,
+      900,
+      35,
+      Math.PI / 5,
+      0.65,
+      2
+    );
 
-this.flashlight.position.set(0.12, -0.15, -0.1);
-this.flashlight.target.position.set(0, -0.1, -10);
+    this.flashlight.position.set(
+      0.12,
+      -0.15,
+      -0.1
+    );
 
-this.flashlight.castShadow = true;
-this.flashlight.shadow.mapSize.set(1024, 1024);
-this.flashlight.shadow.bias = -0.0002;
-this.flashlight.shadow.normalBias = 0.02;
-this.flashlight.shadow.camera.near = 0.1;
-this.flashlight.shadow.camera.far = 35;
+    this.flashlight.target.position.set(
+      0,
+      -0.1,
+      -10
+    );
 
-camera.add(this.flashlight);
-camera.add(this.flashlight.target);
-scene.add(camera);
+    this.flashlight.castShadow = true;
 
+    this.flashlight.shadow.mapSize.set(
+      1024,
+      1024
+    );
+
+    this.flashlight.shadow.bias = -0.0002;
+    this.flashlight.shadow.normalBias = 0.02;
+
+    this.flashlight.shadow.camera.near = 0.1;
+    this.flashlight.shadow.camera.far = 35;
+
+    camera.add(this.flashlight);
+    camera.add(this.flashlight.target);
+
+    scene.add(camera);
+
+    // ==========================================
+    // INITIAL GRAVITY
+    // ==========================================
 
     this.physics.setUpDirection(this.up);
+
     this.updateTargetRotation();
-    this.camera.quaternion.copy(this.targetCameraRotation);
+
+    this.camera.quaternion.copy(
+      this.targetCameraRotation
+    );
+
+    // ==========================================
+    // POINTER LOCK
+    // ==========================================
 
     canvas.addEventListener('click', () => {
-      canvas.requestPointerLock();
+      void canvas.requestPointerLock();
     });
 
-    document.addEventListener('mousemove', (event) => {
-      if (document.pointerLockElement !== canvas) return;
+    // ==========================================
+    // MOUSE LOOK
+    // ==========================================
 
-      this.yaw -= event.movementX * 0.002;
-      this.pitch -= event.movementY * 0.002;
+    document.addEventListener(
+      'mousemove',
+      (event) => {
+        if (
+          document.pointerLockElement !== canvas
+        ) {
+          return;
+        }
 
-      this.pitch = THREE.MathUtils.clamp(
-        this.pitch,
-        -Math.PI / 2 + 0.05,
-        Math.PI / 2 - 0.05
-      );
+        this.yaw -= event.movementX * 0.002;
+        this.pitch -= event.movementY * 0.002;
 
-      this.updateTargetRotation();
-    });
+        this.pitch = THREE.MathUtils.clamp(
+          this.pitch,
+          -Math.PI / 2 + 0.05,
+          Math.PI / 2 - 0.05
+        );
 
-    document.addEventListener('keydown', (event) => {
-      if (['Space', 'KeyG'].includes(event.code)) {
-        event.preventDefault();
+        this.updateTargetRotation();
       }
+    );
 
-      this.keys.add(event.code);
+    // ==========================================
+    // KEYBOARD INPUT
+    // ==========================================
 
-      if (event.code === 'KeyF' && !event.repeat) {
-        this.flashlight.visible = !this.flashlight.visible;
+    document.addEventListener(
+      'keydown',
+      (event) => {
+        if (
+          ['Space', 'KeyG'].includes(event.code)
+        ) {
+          event.preventDefault();
+        }
+
+        this.keys.add(event.code);
+
+        if (
+          event.code === 'KeyF' &&
+          !event.repeat
+        ) {
+          this.flashlight.visible =
+            !this.flashlight.visible;
+        }
+
+        if (
+          event.code === 'Space' &&
+          !event.repeat &&
+          this.grounded
+        ) {
+          this.verticalSpeed = this.jumpSpeed;
+          this.grounded = false;
+        }
+
+        if (
+          event.code === 'KeyG' &&
+          !event.repeat &&
+          document.pointerLockElement === this.canvas
+        ) {
+          this.shiftGravity();
+        }
       }
+    );
 
-      if (
-        event.code === 'Space' &&
-        !event.repeat &&
-        this.grounded
-      ) {
-        this.verticalSpeed = this.jumpSpeed;
-        this.grounded = false;
+    document.addEventListener(
+      'keyup',
+      (event) => {
+        this.keys.delete(event.code);
       }
-
-      if (
-        event.code === 'KeyG' &&
-        !event.repeat &&
-        document.pointerLockElement === this.canvas
-      ) {
-        this.shiftGravity();
-      }
-    });
-
-    document.addEventListener('keyup', (event) => {
-      this.keys.delete(event.code);
-    });
+    );
 
     window.addEventListener('blur', () => {
       this.keys.clear();
     });
   }
 
-  private updateTargetRotation() {
+  // ==========================================
+  // CAMERA ORIENTATION
+  // ==========================================
+
+  private updateTargetRotation(): void {
     const yawRotation = new THREE.Quaternion()
-      .setFromAxisAngle(new THREE.Vector3(0, 1, 0), this.yaw);
+      .setFromAxisAngle(
+        new THREE.Vector3(0, 1, 0),
+        this.yaw
+      );
 
     const pitchRotation = new THREE.Quaternion()
-      .setFromAxisAngle(new THREE.Vector3(1, 0, 0), this.pitch);
+      .setFromAxisAngle(
+        new THREE.Vector3(1, 0, 0),
+        this.pitch
+      );
 
     this.targetCameraRotation
       .copy(this.frame)
@@ -161,83 +258,167 @@ scene.add(camera);
       .multiply(pitchRotation);
   }
 
-  
-private shiftGravity() {
-  // Refresh targeting immediately when G is pressed.
-  this.gravityTarget.update(this.camera);
+  // ==========================================
+  // GRAVITY SHIFTING
+  // ==========================================
 
-  const hit = this.gravityTarget.getHit();
+  private shiftGravity(): void {
+    // Refresh targeting immediately.
+    this.gravityTarget.update(this.camera);
 
-  if (!hit) return;
+    const hit = this.gravityTarget.getHit();
 
-  const axis = hit.normal.clone();
+    if (!hit) return;
 
-  // Ignore a surface with the same gravity orientation.
-  if (axis.dot(this.up) > 0.99) return;
+    const axis = hit.normal.clone();
 
-  const forward = new THREE.Vector3(0, 0, -1)
-    .applyQuaternion(this.camera.quaternion);
+    if (axis.dot(this.up) > 0.99) {
+      return;
+    }
 
-  let projectedForward = forward.clone()
-    .addScaledVector(axis, -forward.dot(axis));
+    const forward = new THREE.Vector3(
+      0, 0, -1
+    ).applyQuaternion(this.camera.quaternion);
 
-  if (projectedForward.lengthSq() < 0.001) {
-    const right = new THREE.Vector3(1, 0, 0)
-      .applyQuaternion(this.camera.quaternion);
+    let projectedForward = forward.clone()
+      .addScaledVector(
+        axis,
+        -forward.dot(axis)
+      );
 
-    projectedForward = right.cross(axis);
-  }
+    if (
+      projectedForward.lengthSq() < 0.001
+    ) {
+      const right = new THREE.Vector3(
+        1, 0, 0
+      ).applyQuaternion(
+        this.camera.quaternion
+      );
 
-  projectedForward.normalize();
+      projectedForward = right.cross(axis);
+    }
 
-  const right = projectedForward.clone()
-    .cross(axis)
-    .normalize();
+    projectedForward.normalize();
 
-  const backward = projectedForward.clone().negate();
+    const right = projectedForward.clone()
+      .cross(axis)
+      .normalize();
 
-  const rotationMatrix = new THREE.Matrix4()
-    .makeBasis(right, axis, backward);
+    const backward =
+      projectedForward.clone().negate();
 
-  this.frame.setFromRotationMatrix(rotationMatrix);
+    const rotationMatrix = new THREE.Matrix4()
+      .makeBasis(
+        right,
+        axis,
+        backward
+      );
 
-  this.up.copy(axis);
-  this.gravity.copy(axis).negate();
-
-  this.yaw = 0;
-  this.pitch = 0;
-  this.verticalSpeed = 0;
-  this.grounded = false;
-
-  this.physics.setUpDirection(this.up);
-
-  const capsuleRotation = new THREE.Quaternion()
-    .setFromUnitVectors(
-      new THREE.Vector3(0, 1, 0),
-      this.up
+    this.frame.setFromRotationMatrix(
+      rotationMatrix
     );
 
-  this.collider.setRotation({
-    x: capsuleRotation.x,
-    y: capsuleRotation.y,
-    z: capsuleRotation.z,
-    w: capsuleRotation.w,
-  });
+    this.up.copy(axis);
+    this.gravity.copy(axis).negate();
 
-  this.updateTargetRotation();
+    this.yaw = 0;
+    this.pitch = 0;
 
-  // Update the interface and play the visual pulse.
-  this.hud.setGravity(this.up);
-  this.hud.triggerShift();
-}
+    this.verticalSpeed = 0;
+    this.grounded = false;
+    this.wasGrounded = false;
 
+    this.physics.setUpDirection(this.up);
 
-  update(delta: number) {
+    const capsuleRotation =
+      new THREE.Quaternion()
+        .setFromUnitVectors(
+          new THREE.Vector3(0, 1, 0),
+          this.up
+        );
+
+    this.collider.setRotation({
+      x: capsuleRotation.x,
+      y: capsuleRotation.y,
+      z: capsuleRotation.z,
+      w: capsuleRotation.w
+    });
+
+    this.updateTargetRotation();
+
+    // Cinematic gravity-shift effect.
+    this.gravityShiftPulse = 1;
+
+    this.triggerCameraShake(
+      0.035,
+      0.35
+    );
+
+    // Preserve existing HUD behavior.
+    this.hud.setGravity(this.up);
+    this.hud.triggerShift();
+  }
+
+  // ==========================================
+  // CAMERA SHAKE API
+  // ==========================================
+
+  public triggerCameraShake(
+    intensity: number,
+    duration: number
+  ): void {
+    this.shakeIntensity = Math.max(
+      this.shakeIntensity,
+      intensity
+    );
+
+    this.shakeDuration = Math.max(
+      this.shakeDuration,
+      duration
+    );
+
+    this.shakeElapsed = 0;
+  }
+
+  // ==========================================
+  // SHIP TREMORS
+  // ==========================================
+
+  private updateTremors(delta: number): void {
+    this.nextTremor -= delta;
+
+    if (this.nextTremor > 0) {
+      return;
+    }
+
+    // Occasional distant hull vibrations.
+    const intensity =
+      0.018 + Math.random() * 0.025;
+
+    const duration =
+      0.35 + Math.random() * 0.45;
+
+    this.triggerCameraShake(
+      intensity,
+      duration
+    );
+
+    this.nextTremor =
+      15 + Math.random() * 22;
+  }
+
+  // ==========================================
+  // PHYSICS MOVEMENT
+  // ==========================================
+
+  public update(delta: number): void {
     const dt = Math.min(delta, 0.05);
 
     const input = new THREE.Vector3();
 
-    if (document.pointerLockElement === this.canvas) {
+    if (
+      document.pointerLockElement === this.canvas
+    ) {
       if (this.keys.has('KeyW')) input.z -= 1;
       if (this.keys.has('KeyS')) input.z += 1;
       if (this.keys.has('KeyA')) input.x -= 1;
@@ -251,10 +432,11 @@ private shiftGravity() {
 
       const walkingRotation = this.frame.clone()
         .multiply(
-          new THREE.Quaternion().setFromAxisAngle(
-            new THREE.Vector3(0, 1, 0),
-            this.yaw
-          )
+          new THREE.Quaternion()
+            .setFromAxisAngle(
+              new THREE.Vector3(0, 1, 0),
+              this.yaw
+            )
         );
 
       movement.copy(input)
@@ -262,7 +444,11 @@ private shiftGravity() {
         .multiplyScalar(this.speed * dt);
     }
 
-    this.verticalSpeed -= this.gravityStrength * dt;
+    this.previousVerticalSpeed =
+      this.verticalSpeed;
+
+    this.verticalSpeed -=
+      this.gravityStrength * dt;
 
     movement.addScaledVector(
       this.up,
@@ -274,7 +460,7 @@ private shiftGravity() {
       {
         x: movement.x,
         y: movement.y,
-        z: movement.z,
+        z: movement.z
       }
     );
 
@@ -286,31 +472,197 @@ private shiftGravity() {
     this.body.setNextKinematicTranslation({
       x: position.x + corrected.x,
       y: position.y + corrected.y,
-      z: position.z + corrected.z,
+      z: position.z + corrected.z
     });
 
     this.grounded =
       this.physics.controller.computedGrounded();
 
-    if (this.grounded && this.verticalSpeed < 0) {
+    // Detect landing.
+    if (
+      this.grounded &&
+      !this.wasGrounded &&
+      this.previousVerticalSpeed < -3
+    ) {
+      const impact = Math.min(
+        Math.abs(this.previousVerticalSpeed) / 15,
+        1
+      );
+
+      this.landingIntensity = Math.max(
+        this.landingIntensity,
+        impact
+      );
+
+      this.triggerCameraShake(
+        0.015 + impact * 0.025,
+        0.18
+      );
+    }
+
+    this.wasGrounded = this.grounded;
+
+    if (
+      this.grounded &&
+      this.verticalSpeed < 0
+    ) {
       this.verticalSpeed = 0;
     }
   }
 
-  syncCamera(delta = 1 / 60) {
+  // ==========================================
+  // CINEMATIC CAMERA ANIMATION
+  // ==========================================
+
+  private updateCameraEffects(
+    delta: number
+  ): void {
+    this.cameraTime += delta;
+
+    // Subtle idle breathing motion.
+    const breathing =
+      Math.sin(this.cameraTime * 1.3) *
+      0.003;
+
+    // Landing compression.
+    const landingOffset =
+      -Math.sin(
+        this.landingIntensity * Math.PI
+      ) * this.landingIntensity * 0.055;
+
+    this.landingIntensity = Math.max(
+      0,
+      this.landingIntensity - delta * 2.8
+    );
+
+    // Gravity-shift visual pulse.
+    const shift = this.gravityShiftPulse;
+
+    this.gravityShiftPulse = Math.max(
+      0,
+      shift - delta * 1.8
+    );
+
+    // Decaying camera shake.
+    let shakeAmount = 0;
+
+    if (
+      this.shakeElapsed < this.shakeDuration
+    ) {
+      this.shakeElapsed += delta;
+
+      const progress = Math.min(
+        this.shakeElapsed /
+          Math.max(this.shakeDuration, 0.001),
+        1
+      );
+
+      shakeAmount =
+        this.shakeIntensity *
+        Math.pow(1 - progress, 2);
+    } else {
+      this.shakeIntensity = 0;
+      this.shakeDuration = 0;
+    }
+
+    // Smooth vibration rather than random
+    // jumps between frames.
+    this.shakeOffset.set(
+      Math.sin(this.cameraTime * 43) *
+        shakeAmount,
+      Math.sin(this.cameraTime * 37 + 1.2) *
+        shakeAmount * 0.65,
+      Math.cos(this.cameraTime * 31) *
+        shakeAmount * 0.35
+    );
+
+    // Effects are expressed in the camera's
+    // local coordinate system.
+    const localOffset = new THREE.Vector3(
+      this.shakeOffset.x,
+      breathing +
+        landingOffset +
+        this.shakeOffset.y,
+      this.shakeOffset.z
+    );
+
+    localOffset.applyQuaternion(
+      this.camera.quaternion
+    );
+
+    this.camera.position.add(localOffset);
+
+    // Small rotational vibration.
+    const shakeEuler = new THREE.Euler(
+      Math.sin(this.cameraTime * 35) *
+        shakeAmount * 0.2,
+      Math.cos(this.cameraTime * 29) *
+        shakeAmount * 0.2,
+      Math.sin(this.cameraTime * 33) *
+        shakeAmount * 0.15,
+      'XYZ'
+    );
+
+    this.shakeRotation.setFromEuler(
+      shakeEuler
+    );
+
+    this.camera.quaternion.multiply(
+      this.shakeRotation
+    );
+
+    // Short FOV pulse when changing gravity.
+    const targetFov =
+      this.baseFov + shift * 3;
+
+    this.camera.fov = THREE.MathUtils.damp(
+      this.camera.fov,
+      targetFov,
+      8,
+      delta
+    );
+
+    this.camera.updateProjectionMatrix();
+  }
+
+  // ==========================================
+  // CAMERA SYNCHRONIZATION
+  // ==========================================
+
+  public syncCamera(
+    delta = 1 / 60
+  ): void {
     const position = this.body.translation();
 
+    // Always reset the camera position from
+    // the physical body before adding effects.
+    // This prevents camera-shake drift.
     this.camera.position.set(
       position.x + this.up.x * this.eyeOffset,
       position.y + this.up.y * this.eyeOffset,
       position.z + this.up.z * this.eyeOffset
     );
 
-    const blend = 1 - Math.exp(-8 * delta);
+    const blend =
+      1 - Math.exp(-8 * delta);
 
+    // First remove the previous frame's
+    // temporary shake rotation.
+    this.camera.quaternion.multiply(
+      this.shakeRotation.clone().invert()
+    );
+
+    // Preserve smooth gravity transitions.
     this.camera.quaternion.slerp(
       this.targetCameraRotation,
       blend
     );
+
+    // Reset before applying the new shake.
+    this.shakeRotation.identity();
+
+    // Apply cinematic effects only after
+    // physical camera synchronization.
+    this.updateCameraEffects(delta);
   }
 }
